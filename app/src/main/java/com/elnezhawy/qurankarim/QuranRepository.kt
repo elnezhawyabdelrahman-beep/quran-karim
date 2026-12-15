@@ -18,7 +18,7 @@ private interface QuranService {
     @GET("chapters") suspend fun chapters(@Query("language") language:String="ar"):JsonObject
     @GET("juzs") suspend fun juzs():JsonObject
     @GET("verses/by_chapter/{id}") suspend fun chapterVerses(@Path("id") id:Int,@Query("language") language:String="ar",@Query("fields") fields:String="text_uthmani,page_number",@Query("per_page") perPage:Int=300):JsonObject
-    @GET("verses/by_juz/{id}") suspend fun juzVerses(@Path("id") id:Int,@Query("language") language:String="ar",@Query("fields") fields:String="text_uthmani,page_number",@Query("per_page") perPage:Int=300):JsonObject
+    @GET("verses/by_juz/{id}") suspend fun juzVerses(@Path("id") id:Int,@Query("language") language:String="ar",@Query("fields") fields:String="text_uthmani,page_number",@Query("per_page") perPage:Int=300,@Query("page") page:Int=1):JsonObject
     @GET("search") suspend fun search(@Query("q") query:String,@Query("size") size:Int=50):JsonObject
 }
 
