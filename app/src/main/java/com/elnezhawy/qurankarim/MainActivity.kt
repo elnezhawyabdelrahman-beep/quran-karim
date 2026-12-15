@@ -45,11 +45,21 @@ class MainActivity : ComponentActivity() {
 
 private data class Palette(val name:String,val primary:Color,val background:Color,val card:Color,val accent:Color)
 private val palettes = listOf(
-    Palette("الأخضر والذهبي",Color(0xFF176B50),Color(0xFFF5F8F4),Color.White,Color(0xFFC49A45)),
-    Palette("الأبيض والأخضر الهادئ",Color(0xFF56836F),Color(0xFFF7FAF8),Color.White,Color(0xFFA8C8B5)),
-    Palette("الكحلي والذهبي",Color(0xFF233653),Color(0xFFF5F6F9),Color.White,Color(0xFFC7A45B)),
-    Palette("الزيتي",Color(0xFF626F3B),Color(0xFFF7F7F0),Color.White,Color(0xFFB5A56A))
+    Palette("الأخضر القرآني",Color(0xFF17634D),Color(0xFFF6F5EF),Color(0xFFFFFEFA),Color(0xFFB99452)),
+    Palette("الأخضر الفاتح",Color(0xFF477A63),Color(0xFFF5F8F4),Color(0xFFFFFFFF),Color(0xFFB5A16D)),
+    Palette("الأزرق الهادئ",Color(0xFF355C72),Color(0xFFF3F6F7),Color(0xFFFFFFFF),Color(0xFFB99B5B)),
+    Palette("البني الدافئ",Color(0xFF795B43),Color(0xFFF8F4ED),Color(0xFFFFFEFA),Color(0xFFC2A36B))
 )
+
+private fun juzDisplayName(number:Int):String = when(number) {
+    30 -> "جزء عمّ"
+    29 -> "جزء تبارك"
+    28 -> "قد سمع"
+    27 -> "قال فما خطبكم"
+    26 -> "حم"
+    1 -> "الجزء الأول"
+    else -> "الجزء $number"
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -169,9 +179,9 @@ fun QuranApp() {
                         onPage={p->pageStart=p.coerceIn(1,604)},
                         onBookmark={toggleBookmark(it)},
                         onTools={screen=it;showTools=false})
-                    "juz_list" -> IndexList((1..30).map{"الجزء $it"},loading,error,palette,Modifier.padding(pad)){openJuz(it)}
-                    "juz_surahs" -> IndexList(juzSurahs.map{it.name},loading,error,palette,Modifier.padding(pad)){i->origin="juz";openSurah(juzSurahs[i-1])}
-                    "surah_list" -> IndexList(chapters.map{it.name},loading,error,palette,Modifier.padding(pad)){i->origin="surah";openSurah(chapters[i-1])}
+                    "juz_list" -> IndexList((30 downTo 1).map { juzDisplayName(it) },loading,error,palette,Modifier.padding(pad)) { position -> openJuz(31-position) }
+                    "juz_surahs" -> IndexList(juzSurahs.map{it.name},loading,error,palette,Modifier.padding(pad),details=juzSurahs.map{"${it.verses} آية"}) { i -> origin="juz";openSurah(juzSurahs[i-1]) }
+                    "surah_list" -> IndexList(chapters.map{it.name},loading,error,palette,Modifier.padding(pad),details=chapters.map{"${it.verses} آية"}) { i -> origin="surah";openSurah(chapters[i-1]) }
                     "surah_pages" -> PageGallery(surahPages,palette,Modifier.padding(pad),loading,error){p->pageStart=p;screen="reader"}
                     "search" -> SearchScreen(searchText,{searchText=it},searchResults,loading,error,palette,chapters,Modifier.padding(pad),::runSearch){p->pageStart=p;screen="reader"}
                     "bookmarks" -> IndexList(bookmarks.map{"صفحة $it"},loading,"",palette,Modifier.padding(pad)){i->pageStart=bookmarks[i-1];screen="reader"}
@@ -195,17 +205,22 @@ fun QuranApp() {
 }
 
 @Composable
-private fun IndexList(items:List<String>,loading:Boolean,error:String,p:Palette,modifier:Modifier=Modifier,onSelect:(Int)->Unit) {
-    Column(modifier.fillMaxSize().padding(16.dp)) {
-        if(loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+private fun IndexList(items:List<String>,loading:Boolean,error:String,p:Palette,modifier:Modifier=Modifier,details:List<String> = emptyList(),onSelect:(Int)->Unit) {
+    Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(horizontal=14.dp, vertical=12.dp)) {
+        if(loading) LinearProgressIndicator(Modifier.fillMaxWidth(),color=MaterialTheme.colorScheme.primary)
         if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error,modifier=Modifier.padding(8.dp))
-        LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp)) {
+        LazyColumn(contentPadding=PaddingValues(vertical=6.dp),verticalArrangement=Arrangement.spacedBy(7.dp)) {
             itemsIndexed(items) { index,item ->
-                Card(Modifier.fillMaxWidth().clickable{onSelect(index+1)},colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),shape=RoundedCornerShape(15.dp)) {
-                    Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Text((index+1).toString(),color=p.primary,fontWeight=FontWeight.Bold)
-                        Text(item,Modifier.weight(1f).padding(horizontal=14.dp),fontSize=17.sp,fontWeight=FontWeight.Medium)
-                        Text("‹",color=p.accent,fontSize=25.sp)
+                Card(Modifier.fillMaxWidth().clickable{onSelect(index+1)},colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),shape=RoundedCornerShape(12.dp),elevation=CardDefaults.cardElevation(1.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal=15.dp,vertical=13.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Box(Modifier.size(38.dp).background(p.primary.copy(alpha=.10f),RoundedCornerShape(10.dp)),contentAlignment=Alignment.Center) {
+                            Text((index+1).toString(),color=MaterialTheme.colorScheme.primary,fontWeight=FontWeight.Bold,fontSize=14.sp)
+                        }
+                        Column(Modifier.weight(1f).padding(horizontal=13.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                            Text(item,color=MaterialTheme.colorScheme.onSurface,fontSize=16.sp,fontWeight=FontWeight.SemiBold)
+                            if(details.getOrNull(index)!=null) Text(details[index],color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=12.sp)
+                        }
+                        Text("‹",color=MaterialTheme.colorScheme.secondary,fontSize=25.sp)
                     }
                 }
             }
@@ -221,10 +236,10 @@ private fun PageGallery(pages:List<Int>,p:Palette,modifier:Modifier=Modifier,loa
         if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error)
         LazyVerticalGrid(columns=GridCells.Fixed(2),contentPadding=PaddingValues(5.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
             items(pages.size) { i ->
-                Card(Modifier.fillMaxWidth().clickable{onOpen(pages[i])},colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
-                    Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.padding(8.dp)) {
-                        AsyncImage(model="file:///android_asset/mushaf_pages/${pages[i]}.png",contentDescription="صفحة المصحف ${pages[i]}",modifier=Modifier.fillMaxWidth().height(190.dp).border(1.dp,p.accent))
-                        Text("صفحة ${pages[i]}",color=p.primary,fontWeight=FontWeight.Bold,modifier=Modifier.padding(7.dp))
+                Card(Modifier.fillMaxWidth().clickable{onOpen(pages[i])},colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),shape=RoundedCornerShape(12.dp),elevation=CardDefaults.cardElevation(1.dp)) {
+                    Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.padding(7.dp)) {
+                        AsyncImage(model="file:///android_asset/mushaf_pages/${pages[i]}.png",contentDescription="صفحة المصحف ${pages[i]}",modifier=Modifier.fillMaxWidth().height(190.dp))
+                        Text("صفحة ${pages[i]}",color=MaterialTheme.colorScheme.primary,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(7.dp))
                     }
                 }
             }
@@ -239,7 +254,7 @@ private fun ReaderScreen(initialPage:Int,p:Palette,modifier:Modifier=Modifier,to
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally) {
             HorizontalPager(state=pager,modifier=Modifier.weight(1f).fillMaxWidth()) { index ->
-                Box(Modifier.fillMaxSize().padding(horizontal=8.dp,vertical=5.dp).border(1.dp,p.accent.copy(alpha=.75f),RoundedCornerShape(5.dp)).padding(3.dp)) {
+                Box(Modifier.fillMaxSize().padding(horizontal=3.dp,vertical=2.dp)) {
                     AsyncImage(model="file:///android_asset/mushaf_pages/${index+1}.png",contentDescription="صفحة المصحف ${index+1}",modifier=Modifier.fillMaxSize())
                     Box(Modifier.fillMaxSize().pointerInput(index) { detectTapGestures(onTap={onTap()}) })
                 }
