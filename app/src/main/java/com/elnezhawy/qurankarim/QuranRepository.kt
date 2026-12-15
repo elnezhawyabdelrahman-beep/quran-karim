@@ -35,8 +35,17 @@ class QuranRepository(context:Context) {
     suspend fun getJuzSurahIds(id:Int):Set<Int> {
         val key="juz_surahs_v2_$id"; val old=prefs.getString(key,null)
         if(old!=null) return gson.fromJson(old,object:TypeToken<Set<Int>>(){}.type)
-        val ids=service.juzVerses(id).getAsJsonArray("verses").map { it.asJsonObject["verse_key"].asString.substringBefore(":").toInt() }.toSet()
-        prefs.edit().putString(key,gson.toJson(ids)).apply(); return ids
+        val ids=linkedSetOf<Int>()
+        // Fetch all verse pages so the surah list for a juz is never truncated.
+        for (page in 1..10) {
+            val verses=service.juzVerses(id,page=page).getAsJsonArray("verses")
+            verses.forEach { verse ->
+                ids.add(verse.asJsonObject["verse_key"].asString.substringBefore(":").toInt())
+            }
+            if (verses.size() < 300) break
+        }
+        prefs.edit().putString(key,gson.toJson(ids)).apply()
+        return ids
     }
     suspend fun getChapterPages(id:Int):List<Int> = cached("chapter_pages_$id") {
         service.chapterVerses(id).getAsJsonArray("verses").map { it.asJsonObject["page_number"].asInt }.distinct().sorted()
