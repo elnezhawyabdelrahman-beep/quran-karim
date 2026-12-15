@@ -18,6 +18,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
@@ -32,6 +38,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -177,10 +188,10 @@ fun QuranApp() {
                 if(screen!="reader") CenterAlignedTopAppBar(
                     title={ Text(when(screen) {
                         "juz_list"->"الأجزاء"; "juz_surahs"->"الجزء $selectedJuz"; "surah_list"->"فهرس السور"
-                        "surah_pages"->selectedTitle; "search"->"البحث في القرآن"; "settings"->"الإعدادات"; "bookmarks"->"علاماتي المرجعية"; else->"القرآن الكريم"
+                        "surah_pages"->selectedTitle; "search"->"البحث في القرآن"; "settings"->"الإعدادات"; "bookmarks"->"علاماتي المرجعية"; "listen"->"الاستماع للقرآن الكريم"; else->"القرآن الكريم"
                     },fontWeight=FontWeight.Bold,color=colors.primary) },
                     navigationIcon={ IconButton(onClick={
-                        screen=when(screen) { "juz_surahs"->"juz_list"; "surah_pages"->if(origin=="juz") "juz_surahs" else "surah_list"; "surah_list","juz_list","search","settings","bookmarks"->"reader"; else->"reader" }
+                        screen=when(screen) { "juz_surahs"->"juz_list"; "surah_pages"->if(origin=="juz") "juz_surahs" else "surah_list"; "surah_list","juz_list","search","settings","bookmarks","listen"->"reader"; else->"reader" }
                     }) { Icon(Icons.AutoMirrored.Filled.ArrowBack,"رجوع") } }
                 )
             }) { pad ->
@@ -196,6 +207,7 @@ fun QuranApp() {
                     "surah_pages" -> PageGallery(surahPages,palette,Modifier.padding(pad),loading,error){p->pageStart=p;screen="reader"}
                     "search" -> SearchScreen(searchText,{searchText=it},searchResults,loading,error,palette,chapters,Modifier.padding(pad),::runSearch){p->pageStart=p;screen="reader"}
                     "bookmarks" -> IndexList(bookmarks.map{"صفحة $it"},loading,"",palette,Modifier.padding(pad)){i->pageStart=bookmarks[i-1];screen="reader"}
+                    "listen" -> AudioScreen(chapters,Modifier.padding(pad),repo)
                     "settings" -> Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
                         Text("المظهر والألوان",fontSize=20.sp,fontWeight=FontWeight.Bold,color=colors.primary)
                         palettes.forEachIndexed { i,p -> Card(Modifier.fillMaxWidth().padding(top=10.dp).clickable{paletteIndex=i;prefs.edit().putInt("palette",i).apply()},colors=CardDefaults.cardColors(containerColor=colors.surface)) {
@@ -291,6 +303,7 @@ private fun ReaderScreen(initialPage:Int,p:Palette,modifier:Modifier=Modifier,to
                         IconButton(onClick={onTools("search")}) { Icon(Icons.Default.Search,"بحث") }
                         IconButton(onClick={onTools("settings")}) { Icon(Icons.Default.Settings,"الإعدادات") }
                         IconButton(onClick={onBookmark(pager.currentPage+1)}) { Icon(Icons.Default.Bookmark,if(isBookmarked)"إزالة العلامة" else "إضافة علامة",tint=if(isBookmarked) p.accent else MaterialTheme.colorScheme.primary) }
+                        IconButton(onClick={onTools("listen")}) { Icon(Icons.Default.MusicNote,"الاستماع للقرآن الكريم",tint=MaterialTheme.colorScheme.primary) }
                     }
                     TextButton(onClick={onTools("bookmarks")},modifier=Modifier.align(Alignment.CenterHorizontally)) { Text("علاماتي المرجعية") }
                 }
@@ -320,6 +333,155 @@ private fun SearchScreen(query:String,onQuery:(String)->Unit,results:List<Search
                     Text("صفحة ${hit.page}",color=p.accent,fontWeight=FontWeight.Bold,fontSize=12.sp)
                 }
             } }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AudioScreen(chapters:List<Chapter>,modifier:Modifier=Modifier,repo:QuranRepository) {
+    val context=LocalContext.current
+    val player= remember { ExoPlayer.Builder(context).build() }
+    var editions by remember { mutableStateOf(emptyList<AudioEdition>()) }
+    var selectedEdition by remember { mutableStateOf<AudioEdition?>(null) }
+    var selectedChapterId by remember { mutableIntStateOf(1) }
+    var audioAyahs by remember { mutableStateOf(emptyList<AudioAyah>()) }
+    var fromAyah by remember { mutableStateOf("1") }
+    var toAyah by remember { mutableStateOf("7") }
+    var repeatCount by remember { mutableIntStateOf(1) }
+    var showReciters by remember { mutableStateOf(false) }
+    var showSurahs by remember { mutableStateOf(false) }
+    var showRepeats by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var playing by remember { mutableStateOf(false) }
+    var currentAyah by remember { mutableIntStateOf(0) }
+    val chapter=chapters.firstOrNull { it.id==selectedChapterId }
+    val scope= rememberCoroutineScope()
+
+    DisposableEffect(player) {
+        val listener=object:Player.Listener {
+            override fun onIsPlayingChanged(isPlaying:Boolean) { playing=isPlaying }
+            override fun onMediaItemTransition(mediaItem:MediaItem?,reason:Int) {
+                currentAyah=mediaItem?.mediaId?.substringAfter(":")?.toIntOrNull() ?: 0
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener); player.release() }
+    }
+    LaunchedEffect(Unit) {
+        loading=true
+        try {
+            editions=repo.getAudioEditions()
+            selectedEdition=editions.firstOrNull()
+            if(editions.isEmpty()) error="لم يتم العثور على قرّاء متاحين حاليًا."
+        } catch(e:Exception) { error="تعذر تحميل قائمة القرّاء. تحقق من اتصال الإنترنت." }
+        loading=false
+    }
+    LaunchedEffect(selectedChapterId,selectedEdition?.identifier) {
+        val edition=selectedEdition ?: return@LaunchedEffect
+        loading=true; error=""
+        try {
+            audioAyahs=repo.getSurahAudio(selectedChapterId,edition.identifier)
+            fromAyah="1"
+            toAyah=(chapters.firstOrNull{it.id==selectedChapterId}?.verses ?: 7).toString()
+        } catch(e:Exception) {
+            audioAyahs=emptyList()
+            error="تعذر تحميل التلاوة لهذا القارئ. جرّب قارئًا آخر أو تحقق من الإنترنت."
+        }
+        loading=false
+    }
+    fun startPlayback() {
+        val start=fromAyah.toIntOrNull() ?: 1
+        val end=toAyah.toIntOrNull() ?: (chapter?.verses ?: 1)
+        val maxAyah=chapter?.verses ?: 1
+        if(start !in 1..maxAyah || end !in start..maxAyah) {
+            error="حدد نطاق آيات صحيحًا داخل السورة."
+            return
+        }
+        val selected=audioAyahs.filter { it.numberInSurah in start..end }
+        if(selected.size != end-start+1) {
+            error="بعض ملفات التلاوة غير متاحة لهذا القارئ في المقطع المحدد."
+            return
+        }
+        val repeated=if(repeatCount==0) selected else List(repeatCount){selected}.flatten()
+        val items=repeated.map { ayah ->
+            MediaItem.Builder().setMediaId("$selectedChapterId:${ayah.numberInSurah}")
+                .setUri(ayah.audioUrl).build()
+        }
+        player.stop()
+        player.setMediaItems(items)
+        player.prepare()
+        player.play()
+        currentAyah=start
+        error=""
+    }
+
+    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
+        Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),shape=RoundedCornerShape(18.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                Text("اختر القارئ",fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.primary)
+                Box {
+                    OutlinedButton(onClick={showReciters=true},modifier=Modifier.fillMaxWidth()) {
+                        Text(selectedEdition?.name ?: "اختر الشيخ")
+                    }
+                    DropdownMenu(expanded=showReciters,onDismissRequest={showReciters=false},modifier=Modifier.heightIn(max=360.dp)) {
+                        editions.forEach { edition ->
+                            DropdownMenuItem(text={Text(edition.name)},onClick={showReciters=false;selectedEdition=edition})
+                        }
+                    }
+                }
+                Text("اختر السورة",fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.primary)
+                Box {
+                    OutlinedButton(onClick={showSurahs=true},modifier=Modifier.fillMaxWidth()) {
+                        Text(chapter?.let{"سورة ${it.name}"} ?: "اختر السورة")
+                    }
+                    DropdownMenu(expanded=showSurahs,onDismissRequest={showSurahs=false},modifier=Modifier.heightIn(max=420.dp)) {
+                        chapters.forEach { item ->
+                            DropdownMenuItem(text={Text(item.name)},onClick={showSurahs=false;selectedChapterId=item.id})
+                        }
+                    }
+                }
+                Text("حدد الآيات",fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.primary)
+                Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(value=fromAyah,onValueChange={fromAyah=it.filter(Char::isDigit)},modifier=Modifier.weight(1f),label={Text("من آية")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
+                    OutlinedTextField(value=toAyah,onValueChange={toAyah=it.filter(Char::isDigit)},modifier=Modifier.weight(1f),label={Text("إلى آية")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
+                }
+                Text("التكرار",fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.primary)
+                Box {
+                    OutlinedButton(onClick={showRepeats=true},modifier=Modifier.fillMaxWidth()) {
+                        Text(when(repeatCount){0->"تكرار مستمر";1->"مرة واحدة";else->"${repeatCount} مرات"})
+                    }
+                    DropdownMenu(expanded=showRepeats,onDismissRequest={showRepeats=false}) {
+                        listOf(1,2,3,5,0).forEach { count ->
+                            DropdownMenuItem(text={Text(when(count){0->"تكرار مستمر";1->"مرة واحدة";else->"${count} مرات"})},onClick={showRepeats=false;repeatCount=count})
+                        }
+                    }
+                }
+                if(loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error)
+                Button(onClick={startPlayback},modifier=Modifier.fillMaxWidth(),enabled=!loading && audioAyahs.isNotEmpty()) {
+                    Icon(Icons.Default.PlayArrow,null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("تشغيل التلاوة المحددة")
+                }
+            }
+        }
+        Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),shape=RoundedCornerShape(18.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text("يُقرأ الآن",color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(chapter?.name?.let{"سورة $it"} ?: "القرآن الكريم",fontWeight=FontWeight.Bold,fontSize=20.sp,color=MaterialTheme.colorScheme.primary)
+                Text(if(currentAyah>0)"الآية $currentAyah" else "لم يبدأ التشغيل بعد",color=MaterialTheme.colorScheme.onSurface)
+                Row(horizontalArrangement=Arrangement.spacedBy(24.dp),verticalAlignment=Alignment.CenterVertically) {
+                    IconButton(onClick={player.seekToPreviousMediaItem()},enabled=player.mediaItemCount>0) { Icon(Icons.Default.SkipPrevious,"الآية السابقة") }
+                    FilledIconButton(onClick={if(player.isPlaying) player.pause() else if(player.mediaItemCount>0) player.play() else startPlayback()}) {
+                        Icon(if(playing) Icons.Default.Pause else Icons.Default.PlayArrow,if(playing)"إيقاف مؤقت" else "تشغيل")
+                    }
+                    IconButton(onClick={player.seekToNextMediaItem()},enabled=player.mediaItemCount>0) { Icon(Icons.Default.SkipNext,"الآية التالية") }
+                    IconButton(onClick={player.stop();playing=false;currentAyah=0},enabled=player.mediaItemCount>0) { Icon(Icons.Default.Stop,"إيقاف") }
+                }
+                Text("يمكنك تغيير القارئ أو السورة أو نطاق الآيات ثم بدء تشغيل جديد.",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
