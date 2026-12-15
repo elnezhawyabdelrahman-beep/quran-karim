@@ -6,13 +6,18 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -59,11 +65,31 @@ fun QuranApp() {
     var chapters by remember { mutableStateOf<List<Chapter>>(emptyList()) }
     var juzs by remember { mutableStateOf<List<Juz>>(emptyList()) }
     var ayahs by remember { mutableStateOf<List<Ayah>>(emptyList()) }
+    var bookmarks by remember { mutableStateOf(prefs.getStringSet("bookmarks", emptySet())?.toSet() ?: emptySet()) }
     var page by remember { mutableStateOf("home") }
     var tab by remember { mutableStateOf("surahs") }
     var selectedTitle by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var searchText by remember { mutableStateOf("") }
+    var pageNumber by remember { mutableStateOf("1") }
+
+    fun loadReader(title: String, request: suspend () -> List<Ayah>) {
+        selectedTitle = title
+        page = "reader"
+        loading = true
+        error = ""
+        ayahs = emptyList()
+        scope.launch {
+            try { ayahs = request() }
+            catch (_: Exception) { error = "تعذر تحميل الآيات. تحقق من الاتصال ثم حاول مرة أخرى." }
+            loading = false
+        }
+    }
+    fun toggleBookmark(key: String) {
+        bookmarks = if (key in bookmarks) bookmarks - key else bookmarks + key
+        prefs.edit().putStringSet("bookmarks", bookmarks).apply()
+    }
 
     LaunchedEffect(Unit) {
         loading = true
@@ -88,37 +114,103 @@ fun QuranApp() {
                     actions = { if (page == "home") Icon(Icons.Default.MenuBook, null, tint = palette.accent, modifier = Modifier.padding(end = 16.dp)) },
                     colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = palette.background)
                 )
-            }, bottomBar = {
-                if (page == "home") NavigationBar(containerColor = palette.card) {
-                    NavigationBarItem(selected = tab == "surahs", onClick = { tab = "surahs" }, icon = { Text("۞") }, label = { Text("السور") })
-                    NavigationBarItem(selected = tab == "juz", onClick = { tab = "juz" }, icon = { Text("٣٠") }, label = { Text("الأجزاء") })
-                    NavigationBarItem(selected = tab == "settings", onClick = { tab = "settings" }, icon = { Text("⚙") }, label = { Text("الإعدادات") })
-                }
             }) { padding ->
-                when (page) {
-                    "reader" -> ReaderScreen(ayahs, loading, error, palette, Modifier.padding(padding))
-                    else -> when (tab) {
-                        "settings" -> SettingsScreen(paletteIndex, { index ->
-                            paletteIndex = index
-                            prefs.edit().putInt("palette", index).apply()
-                        }, palette, Modifier.padding(padding))
-                        "juz" -> IndexScreen(juzs.map { "الجزء ${it.id}" }, loading, error, palette, Modifier.padding(padding)) { index ->
-                            selectedTitle = "الجزء $index"
-                            page = "reader"; loading = true; error = ""; ayahs = emptyList()
-                            scope.launch {
-                                try { ayahs = repo.getJuz(index) } catch (_: Exception) { error = "تعذر تحميل الجزء. تحقق من الإنترنت أو افتحه بعد الاتصال." }
-                                loading = false
+                if (page == "reader") {
+                    ReaderScreen(
+                        ayahs, loading, error, palette, bookmarks,
+                        onBookmark = ::toggleBookmark,
+                        onPreviousPage = {
+                            val current = pageNumber.toIntOrNull() ?: 1
+                            if (current > 1) { pageNumber = (current - 1).toString(); loadReader("صفحة $pageNumber") { repo.getPage(current - 1) } }
+                        },
+                        onNextPage = {
+                            val current = pageNumber.toIntOrNull() ?: 1
+                            if (current < 604) { pageNumber = (current + 1).toString(); loadReader("صفحة $pageNumber") { repo.getPage(current + 1) } }
+                        },
+                        modifier = Modifier.padding(padding)
+                    )
+                } else {
+                    Column(Modifier.fillMaxSize().padding(padding)) {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf("surahs" to "السور", "juz" to "الأجزاء", "pages" to "الصفحات", "search" to "بحث القرآن", "bookmarks" to "العلامات", "settings" to "الإعدادات").forEach { (id, label) ->
+                                FilterChip(selected = tab == id, onClick = { tab = id }, label = { Text(label) })
                             }
                         }
-                        else -> IndexScreen(chapters.map { "${it.name}  •  ${it.verses} آية" }, loading, error, palette, Modifier.padding(padding)) { index ->
-                            val chapter = chapters[index - 1]
-                            selectedTitle = chapter.name
-                            page = "reader"; loading = true; error = ""; ayahs = emptyList()
-                            scope.launch {
-                                try { ayahs = repo.getChapter(chapter.id) } catch (_: Exception) { error = "تعذر تحميل السورة. تحقق من الإنترنت أو افتحها بعد الاتصال." }
-                                loading = false
+                        when (tab) {
+                            "settings" -> SettingsScreen(paletteIndex, { index ->
+                                paletteIndex = index
+                                prefs.edit().putInt("palette", index).apply()
+                            }, palette, Modifier.weight(1f))
+                            "juz" -> IndexScreen(juzs.map { "الجزء ${it.id}" }, loading, error, palette, Modifier.weight(1f)) { index ->
+                                loadReader("الجزء $index") { repo.getJuz(index) }
+                            }
+                            "pages" -> PageBrowser(pageNumber, { pageNumber = it }, palette, Modifier.weight(1f)) {
+                                val number = pageNumber.toIntOrNull()
+                                if (number in 1..604) loadReader("صفحة $number") { repo.getPage(number!!) }
+                            }
+                            "search" -> SearchScreen(searchText, { searchText = it }, loading, error, palette, Modifier.weight(1f), onSearch = {
+                                loading = true; error = ""
+                                scope.launch {
+                                    try {
+                                        ayahs = repo.searchVerses(searchText)
+                                        selectedTitle = "نتائج البحث"
+                                        page = "reader"
+                                    } catch (_: Exception) { error = "تعذر تنفيذ البحث. حاول مرة أخرى." }
+                                    loading = false
+                                }
+                            })
+                            "bookmarks" -> BookmarkScreen(bookmarks.sorted(), palette, Modifier.weight(1f)) { key ->
+                                loadReader("الآية $key") { repo.searchVerses(key.replace(":", " ")) }
+                            }
+                            else -> IndexScreen(chapters.map { "${it.name}  •  ${it.verses} آية" }, loading, error, palette, Modifier.weight(1f)) { index ->
+                                val chapter = chapters[index - 1]
+                                loadReader(chapter.name) { repo.getChapter(chapter.id) }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PageBrowser(value: String, onValueChange: (String) -> Unit, palette: Palette, modifier: Modifier = Modifier, onOpen: () -> Unit) {
+    Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("الانتقال إلى صفحة", color = palette.primary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        OutlinedTextField(value = value, onValueChange = { onValueChange(it.filter(Char::isDigit).take(3)) }, label = { Text("رقم الصفحة (1–604)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), singleLine = true)
+        Button(onClick = onOpen, modifier = Modifier.fillMaxWidth(), enabled = value.toIntOrNull() in 1..604) { Text("فتح الصفحة") }
+        Text("يمكنك فتح أي صفحة من صفحات المصحف مباشرةً.", color = Color.Gray)
+    }
+}
+
+@Composable
+private fun SearchScreen(query: String, onQueryChange: (String) -> Unit, loading: Boolean, error: String, palette: Palette, modifier: Modifier = Modifier, onSearch: () -> Unit) {
+    Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("البحث في نص القرآن الكريم", color = palette.primary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        OutlinedTextField(value = query, onValueChange = onQueryChange, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("اكتب كلمة أو عبارة من الآية") }, trailingIcon = { Icon(Icons.Default.Search, contentDescription = null) })
+        Button(onClick = onSearch, enabled = query.isNotBlank() && !loading, modifier = Modifier.fillMaxWidth()) { Text("بحث") }
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+        Text("ستظهر نتائج البحث المطابقة لعبارة البحث من المصدر.", color = Color.Gray, fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun BookmarkScreen(keys: List<String>, palette: Palette, modifier: Modifier = Modifier, onOpen: (String) -> Unit) {
+    Column(modifier.fillMaxSize().padding(16.dp)) {
+        Text("الآيات المحفوظة", color = palette.primary, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 12.dp))
+        if (keys.isEmpty()) Text("لم تضف علامات مرجعية بعد. اضغط علامة الحفظ بجوار أي آية أثناء القراءة.", color = Color.Gray)
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(keys) { key ->
+                Card(Modifier.fillMaxWidth().clickable { onOpen(key) }, colors = CardDefaults.cardColors(containerColor = palette.card)) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Bookmark, contentDescription = null, tint = palette.accent)
+                        Text("سورة وآية: $key", Modifier.weight(1f).padding(horizontal = 12.dp))
+                        Text("فتح", color = palette.primary, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -148,14 +240,29 @@ private fun IndexScreen(items: List<String>, loading: Boolean, error: String, pa
 }
 
 @Composable
-private fun ReaderScreen(ayahs: List<Ayah>, loading: Boolean, error: String, palette: Palette, modifier: Modifier = Modifier) {
+private fun ReaderScreen(
+    ayahs: List<Ayah>, loading: Boolean, error: String, palette: Palette, bookmarks: Set<String>,
+    onBookmark: (String) -> Unit, onPreviousPage: () -> Unit, onNextPage: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Text("بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ", modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp), textAlign = TextAlign.Center, color = palette.primary, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onPreviousPage) { Text("الصفحة السابقة") }
+            Text("المصحف", color = palette.primary, fontWeight = FontWeight.Bold)
+            TextButton(onClick = onNextPage) { Text("الصفحة التالية") }
+        }
+        Text("بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ", modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), textAlign = TextAlign.Center, color = palette.primary, fontSize = 23.sp, fontWeight = FontWeight.Bold)
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp))
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-            items(ayahs) { ayah ->
-                Text("${ayah.text}  ۞", modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp), textAlign = TextAlign.Justify, color = Color(0xFF222B26), fontSize = 25.sp, lineHeight = 2.0.em)
+            items(ayahs, key = { it.key }) { ayah ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { onBookmark(ayah.key) }) {
+                        Icon(Icons.Default.Bookmark, contentDescription = "حفظ الآية", tint = if (ayah.key in bookmarks) palette.accent else Color.LightGray)
+                    }
+                    Text(ayah.key, color = palette.primary, fontSize = 12.sp)
+                    Text("${ayah.text}  ۞", modifier = Modifier.weight(1f).padding(vertical = 10.dp, horizontal = 6.dp), textAlign = TextAlign.Justify, color = Color(0xFF222B26), fontSize = 24.sp, lineHeight = 1.9.em)
+                }
                 HorizontalDivider(color = palette.accent.copy(alpha = .25f))
             }
         }
@@ -179,6 +286,6 @@ private fun SettingsScreen(selected: Int, onSelect: (Int) -> Unit, palette: Pale
                 }
             }
         }
-        Text("مصدر النص القرآني: Quran.com API، والنص العثماني يُعرض كما يقدمه المصدر.", color = Color.Gray, fontSize = 12.sp)
+        Text("مصدر النص القرآني: Quran.com API.", color = Color.Gray, fontSize = 12.sp)
     }
 }
