@@ -1,7 +1,7 @@
 name: Android APK
 on:
   push:
-    branches: [ main ]
+    branches: [ main, "ayat-inspired-rebuild" ]
   workflow_dispatch:
 permissions:
   contents: read
