@@ -2,57 +2,60 @@ package com.elnezhawy.qurankarim
 
 import android.content.Context
 import com.google.gson.JsonObject
+import com.google.gson.reflect.TypeToken
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.GET
 import retrofit2.http.Path
 import retrofit2.http.Query
 
+data class Chapter(val id:Int,val name:String,val verses:Int,val place:String)
+data class Juz(val id:Int)
+data class SearchHit(val text:String,val surah:String,val ayah:Int,val page:Int)
+
 private interface QuranService {
-    @GET("chapters") suspend fun chapters(@Query("language") language: String = "ar"): JsonObject
-    @GET("juzs") suspend fun juzs(): JsonObject
-    @GET("verses/by_chapter/{id}") suspend fun chapterVerses(
-        @Path("id") id: Int, @Query("language") language: String = "ar",
-        @Query("words") words: Boolean = false, @Query("fields") fields: String = "text_uthmani",
-        @Query("per_page") perPage: Int = 300
-    ): JsonObject
-    @GET("verses/by_juz/{id}") suspend fun juzVerses(
-        @Path("id") id: Int, @Query("language") language: String = "ar",
-        @Query("words") words: Boolean = false, @Query("fields") fields: String = "text_uthmani",
-        @Query("per_page") perPage: Int = 300
-    ): JsonObject
+    @GET("chapters") suspend fun chapters(@Query("language") language:String="ar"):JsonObject
+    @GET("juzs") suspend fun juzs():JsonObject
+    @GET("verses/by_chapter/{id}") suspend fun chapterVerses(@Path("id") id:Int,@Query("language") language:String="ar",@Query("fields") fields:String="text_uthmani,page_number",@Query("per_page") perPage:Int=300):JsonObject
+    @GET("verses/by_juz/{id}") suspend fun juzVerses(@Path("id") id:Int,@Query("language") language:String="ar",@Query("fields") fields:String="text_uthmani,page_number",@Query("per_page") perPage:Int=300):JsonObject
+    @GET("search") suspend fun search(@Query("q") query:String,@Query("size") size:Int=50):JsonObject
 }
 
-class QuranRepository(context: Context) {
-    private val prefs = context.getSharedPreferences("quran_cache", Context.MODE_PRIVATE)
-    private val service = Retrofit.Builder().baseUrl("https://api.quran.com/api/v4/")
-        .addConverterFactory(GsonConverterFactory.create()).build().create(QuranService::class.java)
+class QuranRepository(context:Context) {
+    private val prefs=context.getSharedPreferences("quran_cache",Context.MODE_PRIVATE)
+    private val service=Retrofit.Builder().baseUrl("https://api.quran.com/api/v4/").addConverterFactory(GsonConverterFactory.create()).build().create(QuranService::class.java)
+    private val gson=com.google.gson.Gson()
 
-    suspend fun getChapters(): List<Chapter> = cached("chapters") {
-        service.chapters().getAsJsonArray("chapters").map { el ->
-            val o = el.asJsonObject
-            Chapter(o.get("id").asInt, o.get("name_arabic").asString, o.get("verses_count").asInt, o.get("revelation_place").asString)
+    fun cachedChapters():List<Chapter> = read("chapters")
+    fun cachedJuzs():List<Juz> = read("juzs")
+    suspend fun getChapters():List<Chapter> = cached("chapters") { service.chapters().getAsJsonArray("chapters").map { e->val o=e.asJsonObject;Chapter(o["id"].asInt,o["name_arabic"].asString,o["verses_count"].asInt,o["revelation_place"].asString) } }
+    suspend fun getJuzs():List<Juz> = cached("juzs") { service.juzs().getAsJsonArray("juzs").map { Juz(it.asJsonObject["juz_number"].asInt) } }
+
+    suspend fun getJuzSurahIds(id:Int):Set<Int> {
+        val key="juz_surahs_$id"; val old=prefs.getString(key,null)
+        if(old!=null) return gson.fromJson(old,object:TypeToken<Set<Int>>(){}.type)
+        val ids=service.juzVerses(id).getAsJsonArray("verses").map { it.asJsonObject["verse_key"].asString.substringBefore(":").toInt() }.toSet()
+        prefs.edit().putString(key,gson.toJson(ids)).apply(); return ids
+    }
+    suspend fun getChapterPages(id:Int):List<Int> = cached("chapter_pages_$id") {
+        service.chapterVerses(id).getAsJsonArray("verses").map { it.asJsonObject["page_number"].asInt }.distinct().sorted()
+    }
+    suspend fun search(query:String):List<SearchHit> {
+        val root=service.search(query)
+        val verses=root.getAsJsonObject("search").getAsJsonArray("results")
+        return verses.mapNotNull { el ->
+            val o=el.asJsonObject
+            val key=o.get("verse_key")?.asString ?: return@mapNotNull null
+            val bits=key.split(":")
+            SearchHit(o.get("text")?.asString ?: o.get("text_uthmani")?.asString.orEmpty(),o.get("chapter_name")?.asString ?: "سورة ${bits[0]}",bits.getOrNull(1)?.toIntOrNull() ?: 0,o.get("page_number")?.asInt ?: 1)
         }
     }
-    suspend fun getJuzs(): List<Juz> = cached("juzs") {
-        service.juzs().getAsJsonArray("juzs").map { el -> Juz(el.asJsonObject.get("juz_number").asInt) }
+    private inline fun <reified T> read(key:String):T {
+        val raw=prefs.getString(key,null) ?: return when(T::class) { List::class-> emptyList<Any>() as T; else->emptyList<Any>() as T }
+        return gson.fromJson(raw,object:TypeToken<T>(){}.type)
     }
-    suspend fun getChapter(id: Int): List<Ayah> = cached("chapter_$id") { parseVerses(service.chapterVerses(id)) }
-    suspend fun getJuz(id: Int): List<Ayah> = cached("juz_$id") { parseVerses(service.juzVerses(id)) }
-
-    private fun parseVerses(json: JsonObject): List<Ayah> = json.getAsJsonArray("verses").map { el ->
-        val o = el.asJsonObject
-        Ayah(o.get("verse_key").asString, o.get("text_uthmani").asString)
-    }
-
-    private suspend inline fun <reified T> cached(key: String, crossinline load: suspend () -> T): T {
-        try {
-            val value = load()
-            prefs.edit().putString(key, com.google.gson.Gson().toJson(value)).apply()
-            return value
-        } catch (e: Exception) {
-            val raw = prefs.getString(key, null) ?: throw e
-            return com.google.gson.Gson().fromJson(raw, object : com.google.gson.reflect.TypeToken<T>() {}.type)
-        }
+    private suspend inline fun <reified T> cached(key:String,crossinline load:suspend()->T):T {
+        try { val v=load();prefs.edit().putString(key,gson.toJson(v)).apply();return v }
+        catch(e:Exception) { val raw=prefs.getString(key,null) ?: throw e;return gson.fromJson(raw,object:TypeToken<T>(){}.type) }
     }
 }

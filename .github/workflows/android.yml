@@ -20,10 +20,16 @@ jobs:
       - name: Install Android SDK components
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+      - name: Fetch licensed compact mushaf pages
+        run: |
+          git clone --depth 1 https://github.com/Miftah-Fentaw/Quran-Images.git /tmp/quran-images
+          mkdir -p app/src/main/assets/mushaf_pages
+          cp /tmp/quran-images/png/*.png app/src/main/assets/mushaf_pages/
+          cp /tmp/quran-images/LICENSE app/src/main/assets/MUSHAF_IMAGES_LICENSE.txt
+          test "$(find app/src/main/assets/mushaf_pages -name '*.png' | wc -l)" -eq 604
       - name: Build debug APK
         run: gradle assembleDebug
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: quran-karim-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
