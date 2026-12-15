@@ -173,7 +173,7 @@ fun QuranApp() {
                     "juz_surahs" -> IndexList(juzSurahs.map{it.name},loading,error,palette,Modifier.padding(pad)){i->origin="juz";openSurah(juzSurahs[i-1])}
                     "surah_list" -> IndexList(chapters.map{it.name},loading,error,palette,Modifier.padding(pad)){i->origin="surah";openSurah(chapters[i-1])}
                     "surah_pages" -> PageGallery(surahPages,palette,Modifier.padding(pad),loading,error){p->pageStart=p;screen="reader"}
-                    "search" -> SearchScreen(searchText,{searchText=it},searchResults,loading,error,palette,Modifier.padding(pad),::runSearch){p->pageStart=p;screen="reader"}
+                    "search" -> SearchScreen(searchText,{searchText=it},searchResults,loading,error,palette,chapters,Modifier.padding(pad),::runSearch){p->pageStart=p;screen="reader"}
                     "bookmarks" -> IndexList(bookmarks.map{"صفحة $it"},loading,"",palette,Modifier.padding(pad)){i->pageStart=bookmarks[i-1];screen="reader"}
                     "settings" -> Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
                         Text("المظهر والألوان",fontSize=20.sp,fontWeight=FontWeight.Bold,color=colors.primary)
@@ -270,7 +270,7 @@ private fun ReaderScreen(initialPage:Int,p:Palette,modifier:Modifier=Modifier,to
 }
 
 @Composable
-private fun SearchScreen(query:String,onQuery:(String)->Unit,results:List<SearchHit>,loading:Boolean,error:String,p:Palette,modifier:Modifier=Modifier,onSearch:(String)->Unit,onOpen:(Int)->Unit) {
+private fun SearchScreen(query:String,onQuery:(String)->Unit,results:List<SearchHit>,loading:Boolean,error:String,p:Palette,chapters:List<Chapter>,modifier:Modifier=Modifier,onSearch:(String)->Unit,onOpen:(Int)->Unit) {
     LaunchedEffect(query) {
         if(query.isNotBlank()) { delay(450); onSearch(query) }
     }
@@ -281,9 +281,13 @@ private fun SearchScreen(query:String,onQuery:(String)->Unit,results:List<Search
         if(query.isNotBlank() && !loading && error.isBlank() && results.isEmpty()) Text("لا توجد نتائج مطابقة",modifier=Modifier.padding(12.dp),color=MaterialTheme.colorScheme.onSurface.copy(alpha=.7f))
         LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.padding(top=10.dp)) {
             items(results) { hit -> Card(Modifier.fillMaxWidth().clickable{onOpen(hit.page)},colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(hit.text,color=MaterialTheme.colorScheme.onSurface,fontSize=19.sp)
-                    Text("${hit.surah} • الآية ${hit.ayah} • صفحة ${hit.page}",color=p.primary,fontSize=13.sp)
+                val verseCount=chapters.firstOrNull { it.name==hit.surah }?.verses
+                Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(hit.text,color=MaterialTheme.colorScheme.onSurface,fontSize=19.sp)
+                        Text("${hit.surah} • الآية ${hit.ayah}" + (verseCount?.let { " • عدد آيات السورة $it" } ?: ""),color=p.primary,fontSize=13.sp)
+                    }
+                    Text("صفحة ${hit.page}",color=p.accent,fontWeight=FontWeight.Bold,fontSize=12.sp)
                 }
             } }
         }
