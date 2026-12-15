@@ -163,7 +163,7 @@ fun QuranApp() {
                                 }
                             })
                             "bookmarks" -> BookmarkScreen(bookmarks.sorted(), palette, Modifier.weight(1f)) { key ->
-                                loadReader("الآية $key") { repo.searchVerses(key.replace(":", " ")) }
+                                loadReader("السورة المرتبطة بالعلامة $key") { repo.getChapter(key.substringBefore(":").toIntOrNull() ?: 1) }
                             }
                             else -> IndexScreen(chapters.map { "${it.name}  •  ${it.verses} آية" }, loading, error, palette, Modifier.weight(1f)) { index ->
                                 val chapter = chapters[index - 1]
@@ -182,7 +182,7 @@ private fun PageBrowser(value: String, onValueChange: (String) -> Unit, palette:
     Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("الانتقال إلى صفحة", color = palette.primary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         OutlinedTextField(value = value, onValueChange = { onValueChange(it.filter(Char::isDigit).take(3)) }, label = { Text("رقم الصفحة (1–604)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), singleLine = true)
-        Button(onClick = onOpen, modifier = Modifier.fillMaxWidth(), enabled = value.toIntOrNull() in 1..604) { Text("فتح الصفحة") }
+        Button(onClick = onOpen, modifier = Modifier.fillMaxWidth(), enabled = value.toIntOrNull()?.let { it in 1..604 } == true) { Text("فتح الصفحة") }
         Text("يمكنك فتح أي صفحة من صفحات المصحف مباشرةً.", color = Color.Gray)
     }
 }
