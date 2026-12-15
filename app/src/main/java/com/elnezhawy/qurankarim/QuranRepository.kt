@@ -33,7 +33,7 @@ class QuranRepository(context:Context) {
     suspend fun getJuzs():List<Juz> = cached("juzs") { service.juzs().getAsJsonArray("juzs").map { Juz(it.asJsonObject["juz_number"].asInt) } }
 
     suspend fun getJuzSurahIds(id:Int):Set<Int> {
-        val key="juz_surahs_$id"; val old=prefs.getString(key,null)
+        val key="juz_surahs_v2_$id"; val old=prefs.getString(key,null)
         if(old!=null) return gson.fromJson(old,object:TypeToken<Set<Int>>(){}.type)
         val ids=service.juzVerses(id).getAsJsonArray("verses").map { it.asJsonObject["verse_key"].asString.substringBefore(":").toInt() }.toSet()
         prefs.edit().putString(key,gson.toJson(ids)).apply(); return ids
