@@ -8,6 +8,7 @@ import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.GET
 import retrofit2.http.Path
 import retrofit2.http.Query
+import java.text.Normalizer
 
 data class Chapter(val id:Int,val name:String,val verses:Int,val place:String)
 data class Juz(val id:Int)
@@ -40,14 +41,28 @@ class QuranRepository(context:Context) {
     suspend fun getChapterPages(id:Int):List<Int> = cached("chapter_pages_$id") {
         service.chapterVerses(id).getAsJsonArray("verses").map { it.asJsonObject["page_number"].asInt }.distinct().sorted()
     }
+    private fun normalizeForExactSearch(value:String):String {
+        val withoutMarks = Normalizer.normalize(value, Normalizer.Form.NFD)
+            .replace(Regex("[\\u064B-\\u065F\\u0670\\u06D6-\\u06ED]"), "")
+        return withoutMarks
+            .replace('أ','ا').replace('إ','ا').replace('آ','ا')
+            .replace('ى','ي').replace('ؤ','و').replace('ئ','ي')
+            .replace(Regex("[^\\u0621-\\u064A\\s]"), " ")
+            .replace(Regex("\\s+"), " ").trim()
+    }
+
     suspend fun search(query:String):List<SearchHit> {
+        val wanted=normalizeForExactSearch(query)
+        if(wanted.isBlank()) return emptyList()
         val root=service.search(query)
         val verses=root.getAsJsonObject("search").getAsJsonArray("results")
         return verses.mapNotNull { el ->
             val o=el.asJsonObject
             val key=o.get("verse_key")?.asString ?: return@mapNotNull null
             val bits=key.split(":")
-            SearchHit(o.get("text")?.asString ?: o.get("text_uthmani")?.asString.orEmpty(),o.get("chapter_name")?.asString ?: "سورة ${bits[0]}",bits.getOrNull(1)?.toIntOrNull() ?: 0,o.get("page_number")?.asInt ?: 1)
+            val text=o.get("text_uthmani")?.asString ?: o.get("text")?.asString.orEmpty()
+            if(!normalizeForExactSearch(text).contains(wanted)) return@mapNotNull null
+            SearchHit(text,o.get("chapter_name")?.asString ?: "سورة ${bits[0]}",bits.getOrNull(1)?.toIntOrNull() ?: 0,o.get("page_number")?.asInt ?: 1)
         }
     }
     private inline fun <reified T> read(key:String):T {
