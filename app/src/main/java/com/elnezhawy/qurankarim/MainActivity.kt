@@ -158,8 +158,19 @@ fun QuranApp() {
         prefs.edit().putStringSet("bookmarks",bookmarks.map { it.toString() }.toSet()).apply()
     }
 
-    val colors=if(darkMode) darkColorScheme(primary=Color(0xFF8CC9A9),secondary=palette.accent,background=Color(0xFF101814),surface=Color(0xFF1B2721),onSurface=Color(0xFFE7EFE9))
-        else lightColorScheme(primary=palette.primary,secondary=palette.accent,background=palette.background,surface=palette.card)
+    val colors=if(darkMode) darkColorScheme(
+        primary=Color(0xFFB8D9C4),onPrimary=Color(0xFF10251B),
+        secondary=Color(0xFFE0C27A),onSecondary=Color(0xFF2B2414),
+        background=Color(0xFF101A16),onBackground=Color(0xFFF1F3EF),
+        surface=Color(0xFF1D2B24),onSurface=Color(0xFFF3F5F1),
+        surfaceVariant=Color(0xFF293A31),onSurfaceVariant=Color(0xFFE0E8E1),
+        error=Color(0xFFFFB4AB)
+    ) else lightColorScheme(
+        primary=palette.primary,onPrimary=Color.White,secondary=palette.accent,
+        background=palette.background,onBackground=Color(0xFF202820),
+        surface=palette.card,onSurface=Color(0xFF202820),
+        surfaceVariant=Color(0xFFE9EEE8),onSurfaceVariant=Color(0xFF35453B)
+    )
     MaterialTheme(colorScheme=colors) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             Scaffold(containerColor=colors.background, topBar={
@@ -250,6 +261,10 @@ private fun PageGallery(pages:List<Int>,p:Palette,modifier:Modifier=Modifier,loa
 @Composable
 private fun ReaderScreen(initialPage:Int,p:Palette,modifier:Modifier=Modifier,tools:Boolean,isBookmarked:Boolean,onTap:()->Unit,onPage:(Int)->Unit,onBookmark:(Int)->Unit,onTools:(String)->Unit) {
     val pager= rememberPagerState(initialPage=initialPage-1,pageCount={604})
+    LaunchedEffect(initialPage) {
+        val target=(initialPage-1).coerceIn(0,603)
+        if (pager.currentPage != target) pager.scrollToPage(target)
+    }
     LaunchedEffect(pager.currentPage) { onPage(pager.currentPage+1) }
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally) {
