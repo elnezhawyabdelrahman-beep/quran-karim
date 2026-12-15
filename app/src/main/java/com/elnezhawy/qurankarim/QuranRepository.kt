@@ -13,6 +13,20 @@ import java.text.Normalizer
 data class Chapter(val id:Int,val name:String,val verses:Int,val place:String)
 data class Juz(val id:Int)
 data class SearchHit(val text:String,val surah:String,val ayah:Int,val page:Int)
+data class AudioEdition(val identifier:String,val name:String)
+data class AudioAyah(val numberInSurah:Int,val audioUrl:String)
+
+private interface AudioService {
+    @GET("edition") suspend fun editions(
+        @Query("format") format:String="audio",
+        @Query("language") language:String="ar",
+        @Query("type") type:String="versebyverse"
+    ):JsonObject
+    @GET("surah/{id}/{edition}") suspend fun surahAudio(
+        @Path("id") id:Int,
+        @Path("edition") edition:String
+    ):JsonObject
+}
 
 private interface QuranService {
     @GET("chapters") suspend fun chapters(@Query("language") language:String="ar"):JsonObject
@@ -26,6 +40,29 @@ class QuranRepository(context:Context) {
     private val prefs=context.getSharedPreferences("quran_cache",Context.MODE_PRIVATE)
     private val service=Retrofit.Builder().baseUrl("https://api.quran.com/api/v4/").addConverterFactory(GsonConverterFactory.create()).build().create(QuranService::class.java)
     private val gson=com.google.gson.Gson()
+    private val audioService=Retrofit.Builder().baseUrl("https://api.alquran.cloud/v1/")
+        .addConverterFactory(GsonConverterFactory.create()).build().create(AudioService::class.java)
+
+    suspend fun getAudioEditions():List<AudioEdition> {
+        val items=audioService.editions().getAsJsonArray("data")
+        return items.mapNotNull { item ->
+            val o=item.asJsonObject
+            val id=o.get("identifier")?.asString ?: return@mapNotNull null
+            val display=o.get("name")?.asString?.takeIf { it.isNotBlank() }
+                ?: o.get("englishName")?.asString ?: id
+            AudioEdition(id,display)
+        }.distinctBy { it.identifier }.sortedBy { it.name }
+    }
+
+    suspend fun getSurahAudio(chapterId:Int,edition:String):List<AudioAyah> {
+        val ayahs=audioService.surahAudio(chapterId,edition).getAsJsonObject("data").getAsJsonArray("ayahs")
+        return ayahs.mapNotNull { item ->
+            val o=item.asJsonObject
+            val url=o.get("audio")?.asString?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                ?: return@mapNotNull null
+            AudioAyah(o.get("numberInSurah").asInt,url)
+        }
+    }
 
     fun cachedChapters():List<Chapter> = read("chapters")
     fun cachedJuzs():List<Juz> = read("juzs")
