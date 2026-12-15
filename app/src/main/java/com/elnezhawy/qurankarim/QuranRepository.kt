@@ -21,6 +21,15 @@ private interface QuranService {
         @Query("words") words: Boolean = false, @Query("fields") fields: String = "text_uthmani",
         @Query("per_page") perPage: Int = 300
     ): JsonObject
+    @GET("verses/by_page/{page}") suspend fun pageVerses(
+        @Path("page") page: Int, @Query("language") language: String = "ar",
+        @Query("words") words: Boolean = false, @Query("fields") fields: String = "text_uthmani",
+        @Query("per_page") perPage: Int = 50
+    ): JsonObject
+    @GET("search") suspend fun search(
+        @Query("q") query: String, @Query("size") size: Int = 50,
+        @Query("language") language: String = "ar"
+    ): JsonObject
 }
 
 class QuranRepository(context: Context) {
@@ -39,6 +48,27 @@ class QuranRepository(context: Context) {
     }
     suspend fun getChapter(id: Int): List<Ayah> = cached("chapter_$id") { parseVerses(service.chapterVerses(id)) }
     suspend fun getJuz(id: Int): List<Ayah> = cached("juz_$id") { parseVerses(service.juzVerses(id)) }
+    suspend fun getPage(page: Int): List<Ayah> {
+        require(page in 1..604) { "رقم الصفحة يجب أن يكون بين 1 و604" }
+        return cached("page_$page") { parseVerses(service.pageVerses(page)) }
+    }
+    suspend fun searchVerses(query: String): List<Ayah> {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) return emptyList()
+        val response = service.search(cleanQuery)
+        val results = response.getAsJsonObject("search")?.getAsJsonArray("results")
+            ?: response.getAsJsonArray("results")
+            ?: return emptyList()
+        return results.mapNotNull { element ->
+            val item = element.asJsonObject
+            val key = item.get("verse_key")?.asString ?: return@mapNotNull null
+            val text = item.get("text")?.asString
+                ?: item.get("text_uthmani")?.asString
+                ?: item.get("highlighted")?.asString
+                ?: return@mapNotNull null
+            Ayah(key, text)
+        }
+    }
 
     private fun parseVerses(json: JsonObject): List<Ayah> = json.getAsJsonArray("verses").map { el ->
         val o = el.asJsonObject
