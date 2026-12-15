@@ -3,30 +3,37 @@ package com.elnezhawy.qurankarim
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.pager.*
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -47,33 +54,42 @@ private val palettes = listOf(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuranApp() {
-    val context= LocalContext.current
+    val context=LocalContext.current
     val prefs= remember { context.getSharedPreferences("quran_settings",0) }
     val repo= remember { QuranRepository(context) }
     val scope= rememberCoroutineScope()
     var paletteIndex by remember { mutableIntStateOf(prefs.getInt("palette",0).coerceIn(0,palettes.lastIndex)) }
     val palette=palettes[paletteIndex]
+    var darkMode by remember { mutableStateOf(prefs.getBoolean("dark_mode",false)) }
     var chapters by remember { mutableStateOf(emptyList<Chapter>()) }
     var juzs by remember { mutableStateOf(emptyList<Juz>()) }
     var juzSurahs by remember { mutableStateOf(emptyList<Chapter>()) }
     var surahPages by remember { mutableStateOf(emptyList<Int>()) }
     var searchResults by remember { mutableStateOf(emptyList<SearchHit>()) }
-    var searchText by remember { mutableStateOf("") }
-    var screen by remember { mutableStateOf("reader") }
-    var origin by remember { mutableStateOf("reader") }
-    var selectedJuz by remember { mutableIntStateOf(0) }
+    var searchText by remember { mutableStateOf(prefs.getString("last_search","") ?: "") }
+    var screen by remember { mutableStateOf(prefs.getString("last_screen","reader") ?: "reader") }
+    var origin by remember { mutableStateOf(prefs.getString("last_origin","reader") ?: "reader") }
+    var selectedJuz by remember { mutableIntStateOf(prefs.getInt("last_juz",0)) }
     var selectedChapter by remember { mutableStateOf<Chapter?>(null) }
     var selectedTitle by remember { mutableStateOf("المصحف الشريف") }
     var pageStart by remember { mutableIntStateOf(prefs.getInt("last_page",1).coerceIn(1,604)) }
     var showTools by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    val bookmarks = remember { mutableStateListOf<Int>().apply {
+        addAll((prefs.getStringSet("bookmarks", emptySet()) ?: emptySet()).mapNotNull { it.toIntOrNull() }.filter { it in 1..604 }.distinct().sorted())
+    } }
 
+    fun persistNavigation() {
+        prefs.edit().putString("last_screen",screen).putString("last_origin",origin)
+            .putInt("last_juz",selectedJuz).putString("last_search",searchText)
+            .putInt("last_page",pageStart).apply()
+    }
     fun loadChapters() {
         scope.launch {
             loading=true; error=""
             try { chapters=repo.getChapters(); juzs=repo.getJuzs() }
-            catch (_:Exception) { error="تعذر تحميل الفهرس لأول مرة. اتصل بالإنترنت ثم حاول مجددًا." }
+            catch (_:Exception) { error="تعذر تحميل الفهرس. اتصل بالإنترنت ثم حاول مجددًا." }
             loading=false
         }
     }
@@ -82,8 +98,29 @@ fun QuranApp() {
         juzs=repo.cachedJuzs()
         if(chapters.isEmpty() || juzs.isEmpty()) loadChapters()
     }
+    LaunchedEffect(chapters, screen) {
+        if(chapters.isNotEmpty() && screen=="surah_pages" && selectedChapter==null) {
+            val id=prefs.getInt("last_chapter",0)
+            selectedChapter=chapters.firstOrNull { it.id==id }
+            selectedChapter?.let { ch ->
+                selectedTitle=ch.name
+                loading=true
+                try { surahPages=repo.getChapterPages(ch.id) } catch (_:Exception) { error="تعذر تحميل صفحات السورة." }
+                loading=false
+            } ?: run { screen="reader" }
+        }
+        if(chapters.isNotEmpty() && screen=="juz_surahs" && selectedJuz in 1..30) {
+            loading=true
+            try { val ids=repo.getJuzSurahIds(selectedJuz); juzSurahs=chapters.filter { it.id in ids } }
+            catch (_:Exception) { error="تعذر تحميل سور الجزء." }
+            loading=false
+        }
+    }
+    LaunchedEffect(screen,origin,selectedJuz,selectedChapter?.id,searchText,pageStart) { persistNavigation() }
+
     fun openSurah(ch:Chapter) {
-        selectedChapter=ch; selectedTitle=ch.name; screen="surah_pages"; loading=true; error=""
+        selectedChapter=ch; selectedTitle=ch.name; prefs.edit().putInt("last_chapter",ch.id).apply()
+        screen="surah_pages"; loading=true; error=""
         scope.launch {
             try { surahPages=repo.getChapterPages(ch.id) }
             catch (_:Exception) { error="تعذر تحديد صفحات السورة. حاول الاتصال بالإنترنت." }
@@ -91,46 +128,65 @@ fun QuranApp() {
         }
     }
     fun openJuz(id:Int) {
-        selectedJuz=id; selectedTitle="الجزء $id"; screen="juz_surahs"; loading=true; error=""
+        selectedJuz=id; screen="juz_surahs"; loading=true; error=""
         scope.launch {
-            try {
-                val ids=repo.getJuzSurahIds(id)
-                juzSurahs=chapters.filter { it.id in ids }
-            } catch (_:Exception) { error="تعذر تحميل سور الجزء. اتصل بالإنترنت لأول مرة." }
+            try { val ids=repo.getJuzSurahIds(id); juzSurahs=chapters.filter { it.id in ids } }
+            catch (_:Exception) { error="تعذر تحميل سور الجزء. اتصل بالإنترنت لأول مرة." }
             loading=false
         }
     }
+    fun runSearch(query:String) {
+        scope.launch {
+            loading=true; error=""
+            try { searchResults=repo.search(query) }
+            catch (_:Exception) { searchResults=emptyList(); error="تعذر البحث. تحقق من الاتصال بالإنترنت." }
+            loading=false
+        }
+    }
+    fun toggleBookmark(page:Int) {
+        if(bookmarks.contains(page)) bookmarks.remove(page) else bookmarks.add(page)
+        prefs.edit().putStringSet("bookmarks",bookmarks.map { it.toString() }.toSet()).apply()
+    }
 
-    MaterialTheme(colorScheme=lightColorScheme(primary=palette.primary,secondary=palette.accent,background=palette.background,surface=palette.card)) {
+    val colors=if(darkMode) darkColorScheme(primary=Color(0xFF8CC9A9),secondary=palette.accent,background=Color(0xFF101814),surface=Color(0xFF1B2721),onSurface=Color(0xFFE7EFE9))
+        else lightColorScheme(primary=palette.primary,secondary=palette.accent,background=palette.background,surface=palette.card)
+    MaterialTheme(colorScheme=colors) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-            Scaffold(containerColor=palette.background, topBar={
-                if(screen!="reader" || showTools) CenterAlignedTopAppBar(
+            Scaffold(containerColor=colors.background, topBar={
+                if(screen!="reader") CenterAlignedTopAppBar(
                     title={ Text(when(screen) {
-                        "juz_list"->"الأجزاء"; "juz_surahs"->"الجزء $selectedJuz"; "surah_pages"->selectedTitle
-                        "search"->"البحث في القرآن"; "settings"->"الإعدادات"; else->"القرآن الكريم"
-                    },fontWeight=FontWeight.Bold,color=palette.primary) },
-                    navigationIcon={ if(screen!="reader") IconButton(onClick={
-                        screen=when(screen) { "juz_surahs"->"juz_list"; "surah_pages"->if(origin=="juz") "juz_surahs" else "surah_list"; "surah_list"->"reader"; "juz_list"->"reader"; else->"reader" }
-                    }) { Icon(Icons.AutoMirrored.Filled.ArrowBack,"رجوع") } },
-                    actions={ if(screen=="reader") IconButton(onClick={screen="search";showTools=true}) { Icon(Icons.Default.Search,"بحث") } }
+                        "juz_list"->"الأجزاء"; "juz_surahs"->"الجزء $selectedJuz"; "surah_list"->"فهرس السور"
+                        "surah_pages"->selectedTitle; "search"->"البحث في القرآن"; "settings"->"الإعدادات"; "bookmarks"->"علاماتي المرجعية"; else->"القرآن الكريم"
+                    },fontWeight=FontWeight.Bold,color=colors.primary) },
+                    navigationIcon={ IconButton(onClick={
+                        screen=when(screen) { "juz_surahs"->"juz_list"; "surah_pages"->if(origin=="juz") "juz_surahs" else "surah_list"; "surah_list","juz_list","search","settings","bookmarks"->"reader"; else->"reader" }
+                    }) { Icon(Icons.AutoMirrored.Filled.ArrowBack,"رجوع") } }
                 )
             }) { pad ->
                 when(screen) {
-                    "reader" -> ReaderScreen(pageStart,palette,Modifier.padding(pad),showTools,
+                    "reader" -> ReaderScreen(pageStart,palette,Modifier.padding(pad),showTools,bookmarks.contains(pageStart),
                         onTap={showTools=!showTools},
-                        onPage={p->pageStart=p.coerceIn(1,604);prefs.edit().putInt("last_page",pageStart).apply()},
-                        onTools={screen=it;showTools=true})
+                        onPage={p->pageStart=p.coerceIn(1,604)},
+                        onBookmark={toggleBookmark(it)},
+                        onTools={screen=it;showTools=false})
                     "juz_list" -> IndexList((1..30).map{"الجزء $it"},loading,error,palette,Modifier.padding(pad)){openJuz(it)}
                     "juz_surahs" -> IndexList(juzSurahs.map{it.name},loading,error,palette,Modifier.padding(pad)){i->origin="juz";openSurah(juzSurahs[i-1])}
                     "surah_list" -> IndexList(chapters.map{it.name},loading,error,palette,Modifier.padding(pad)){i->origin="surah";openSurah(chapters[i-1])}
-                    "surah_pages" -> PageGallery(surahPages,palette,Modifier.padding(pad),loading,error){p->pageStart=p; prefs.edit().putInt("last_page",p).apply();screen="reader"}
-                    "search" -> SearchScreen(searchText,{searchText=it},searchResults,loading,error,palette,Modifier.padding(pad),{
-                        scope.launch { loading=true;error="";try{searchResults=repo.search(searchText)}catch(_:Exception){error="تعذر البحث. تحقق من الاتصال."};loading=false }
-                    }){p->pageStart=p;prefs.edit().putInt("last_page",p).apply();screen="reader"}
-                    "settings" -> Column(Modifier.padding(pad).padding(16.dp)) {
-                        Text("المظهر والألوان",fontSize=20.sp,fontWeight=FontWeight.Bold,color=palette.primary)
-                        palettes.forEachIndexed { i,p -> Card(Modifier.fillMaxWidth().padding(top=10.dp).clickable{paletteIndex=i;prefs.edit().putInt("palette",i).apply()}) { Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){Text(p.name,Modifier.weight(1f));RadioButton(paletteIndex==i,{paletteIndex=i;prefs.edit().putInt("palette",i).apply()})} } }
-                        Text("يُحفظ آخر موضع قراءة تلقائيًا على هذا الجهاز.",Modifier.padding(top=18.dp),color=Color.Gray)
+                    "surah_pages" -> PageGallery(surahPages,palette,Modifier.padding(pad),loading,error){p->pageStart=p;screen="reader"}
+                    "search" -> SearchScreen(searchText,{searchText=it},searchResults,loading,error,palette,Modifier.padding(pad),::runSearch){p->pageStart=p;screen="reader"}
+                    "bookmarks" -> IndexList(bookmarks.map{"صفحة $it"},loading,"",palette,Modifier.padding(pad)){i->pageStart=bookmarks[i-1];screen="reader"}
+                    "settings" -> Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+                        Text("المظهر والألوان",fontSize=20.sp,fontWeight=FontWeight.Bold,color=colors.primary)
+                        palettes.forEachIndexed { i,p -> Card(Modifier.fillMaxWidth().padding(top=10.dp).clickable{paletteIndex=i;prefs.edit().putInt("palette",i).apply()},colors=CardDefaults.cardColors(containerColor=colors.surface)) {
+                            Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){Text(p.name,Modifier.weight(1f));RadioButton(paletteIndex==i,{paletteIndex=i;prefs.edit().putInt("palette",i).apply()})}
+                        } }
+                        Card(Modifier.fillMaxWidth().padding(top=12.dp),colors=CardDefaults.cardColors(containerColor=colors.surface)) {
+                            Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically) {
+                                Text("الوضع الليلي",Modifier.weight(1f),fontWeight=FontWeight.Medium)
+                                Switch(darkMode,{darkMode=it;prefs.edit().putBoolean("dark_mode",it).apply()})
+                            }
+                        }
+                        Text("يُحفظ آخر موضع وشاشة كنت تستخدمها تلقائيًا على هذا الجهاز.",Modifier.padding(top=18.dp),color=colors.onSurface.copy(alpha=.65f))
                     }
                 }
             }
@@ -145,7 +201,7 @@ private fun IndexList(items:List<String>,loading:Boolean,error:String,p:Palette,
         if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error,modifier=Modifier.padding(8.dp))
         LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp)) {
             itemsIndexed(items) { index,item ->
-                Card(Modifier.fillMaxWidth().clickable{onSelect(index+1)},colors=CardDefaults.cardColors(containerColor=p.card),shape=RoundedCornerShape(15.dp)) {
+                Card(Modifier.fillMaxWidth().clickable{onSelect(index+1)},colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),shape=RoundedCornerShape(15.dp)) {
                     Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically) {
                         Text((index+1).toString(),color=p.primary,fontWeight=FontWeight.Bold)
                         Text(item,Modifier.weight(1f).padding(horizontal=14.dp),fontSize=17.sp,fontWeight=FontWeight.Medium)
@@ -160,14 +216,14 @@ private fun IndexList(items:List<String>,loading:Boolean,error:String,p:Palette,
 @Composable
 private fun PageGallery(pages:List<Int>,p:Palette,modifier:Modifier=Modifier,loading:Boolean,error:String,onOpen:(Int)->Unit) {
     Column(modifier.fillMaxSize().padding(12.dp)) {
-        Text("صفحات السورة",color=p.primary,fontWeight=FontWeight.Bold,fontSize=18.sp,modifier=Modifier.padding(8.dp))
+        Text("صفحات السورة",color=MaterialTheme.colorScheme.primary,fontWeight=FontWeight.Bold,fontSize=18.sp,modifier=Modifier.padding(8.dp))
         if(loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error)
         LazyVerticalGrid(columns=GridCells.Fixed(2),contentPadding=PaddingValues(5.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
             items(pages.size) { i ->
-                Card(Modifier.fillMaxWidth().clickable{onOpen(pages[i])},colors=CardDefaults.cardColors(containerColor=p.card)) {
+                Card(Modifier.fillMaxWidth().clickable{onOpen(pages[i])},colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
                     Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.padding(8.dp)) {
-                        AsyncImage(model="file:///android_asset/mushaf_pages/${pages[i]}.png",contentDescription="صفحة المصحف ${pages[i]}",modifier=Modifier.fillMaxWidth().height(190.dp))
+                        AsyncImage(model="file:///android_asset/mushaf_pages/${pages[i]}.png",contentDescription="صفحة المصحف ${pages[i]}",modifier=Modifier.fillMaxWidth().height(190.dp).border(1.dp,p.accent))
                         Text("صفحة ${pages[i]}",color=p.primary,fontWeight=FontWeight.Bold,modifier=Modifier.padding(7.dp))
                     }
                 }
@@ -177,30 +233,58 @@ private fun PageGallery(pages:List<Int>,p:Palette,modifier:Modifier=Modifier,loa
 }
 
 @Composable
-private fun ReaderScreen(initialPage:Int,p:Palette,modifier:Modifier=Modifier,tools:Boolean,onTap:()->Unit,onPage:(Int)->Unit,onTools:(String)->Unit) {
+private fun ReaderScreen(initialPage:Int,p:Palette,modifier:Modifier=Modifier,tools:Boolean,isBookmarked:Boolean,onTap:()->Unit,onPage:(Int)->Unit,onBookmark:(Int)->Unit,onTools:(String)->Unit) {
     val pager= rememberPagerState(initialPage=initialPage-1,pageCount={604})
     LaunchedEffect(pager.currentPage) { onPage(pager.currentPage+1) }
-    Column(modifier.fillMaxSize().clickable{onTap()},horizontalAlignment=Alignment.CenterHorizontally) {
-        HorizontalPager(state=pager,modifier=Modifier.weight(1f).fillMaxWidth()) { index ->
-            AsyncImage(model="file:///android_asset/mushaf_pages/${index+1}.png",contentDescription="صفحة المصحف ${index+1}",modifier=Modifier.fillMaxSize().padding(horizontal=8.dp,vertical=4.dp))
+    Box(modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally) {
+            HorizontalPager(state=pager,modifier=Modifier.weight(1f).fillMaxWidth()) { index ->
+                Box(Modifier.fillMaxSize().padding(horizontal=8.dp,vertical=5.dp).border(1.dp,p.accent.copy(alpha=.75f),RoundedCornerShape(5.dp)).padding(3.dp)) {
+                    AsyncImage(model="file:///android_asset/mushaf_pages/${index+1}.png",contentDescription="صفحة المصحف ${index+1}",modifier=Modifier.fillMaxSize())
+                    Box(Modifier.fillMaxSize().pointerInput(index) { detectTapGestures(onTap={onTap()}) })
+                }
+            }
+            Column(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=7.dp)) {
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                    Text("صفحة ${pager.currentPage+1} من 604",color=MaterialTheme.colorScheme.primary,fontSize=13.sp)
+                    Text("${((pager.currentPage+1)*100/604)}٪",color=MaterialTheme.colorScheme.primary,fontSize=13.sp)
+                }
+                LinearProgressIndicator(progress={(pager.currentPage+1)/604f},modifier=Modifier.fillMaxWidth().padding(top=5.dp))
+            }
         }
-        Text("صفحة ${pager.currentPage+1} من 604",color=p.primary,modifier=Modifier.padding(8.dp))
-        if(tools) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            listOf("السور" to "surah_list","الأجزاء" to "juz_list","بحث" to "search","الإعدادات" to "settings").forEach { (label,dest)->Button(onClick={onTools(dest)}){Text(label)} }
+        AnimatedVisibility(visible=tools,modifier=Modifier.align(Alignment.BottomCenter),enter=slideInVertically{it}+fadeIn(),exit=slideOutVertically{it}+fadeOut()) {
+            Card(Modifier.fillMaxWidth().padding(12.dp),shape=RoundedCornerShape(20.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),elevation=CardDefaults.cardElevation(8.dp)) {
+                Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically) {
+                        TextButton(onClick={onTools("surah_list")}) { Text("الفهرس") }
+                        TextButton(onClick={onTools("juz_list")}) { Text("الأجزاء") }
+                        IconButton(onClick={onTools("search")}) { Icon(Icons.Default.Search,"بحث") }
+                        IconButton(onClick={onTools("settings")}) { Icon(Icons.Default.Settings,"الإعدادات") }
+                        IconButton(onClick={onBookmark(pager.currentPage+1)}) { Icon(Icons.Default.Bookmark,if(isBookmarked)"إزالة العلامة" else "إضافة علامة",tint=if(isBookmarked) p.accent else MaterialTheme.colorScheme.primary) }
+                    }
+                    TextButton(onClick={onTools("bookmarks")},modifier=Modifier.align(Alignment.CenterHorizontally)) { Text("علاماتي المرجعية") }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun SearchScreen(query:String,onQuery:(String)->Unit,results:List<SearchHit>,loading:Boolean,error:String,p:Palette,modifier:Modifier=Modifier,onSearch:()->Unit,onOpen:(Int)->Unit) {
+private fun SearchScreen(query:String,onQuery:(String)->Unit,results:List<SearchHit>,loading:Boolean,error:String,p:Palette,modifier:Modifier=Modifier,onSearch:(String)->Unit,onOpen:(Int)->Unit) {
+    LaunchedEffect(query) {
+        if(query.isNotBlank()) { delay(450); onSearch(query) }
+    }
     Column(modifier.fillMaxSize().padding(16.dp)) {
         OutlinedTextField(value=query,onValueChange=onQuery,modifier=Modifier.fillMaxWidth(),label={Text("اكتب كلمة أو عبارة من القرآن")},singleLine=true)
-        Button(onClick=onSearch,modifier=Modifier.fillMaxWidth().padding(top=8.dp),enabled=query.isNotBlank()){Text("بحث")}
-        if(loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if(loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top=8.dp))
         if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error)
-        LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            items(results) { hit -> Card(Modifier.fillMaxWidth().clickable{onOpen(hit.page)},colors=CardDefaults.cardColors(containerColor=p.card)) {
-                Column(Modifier.padding(12.dp)) { Text(hit.text,color=Color(0xFF26332D),fontSize=19.sp); Text("${hit.surah} • الآية ${hit.ayah} • صفحة ${hit.page}",color=p.primary,fontSize=13.sp) }
+        if(query.isNotBlank() && !loading && error.isBlank() && results.isEmpty()) Text("لا توجد نتائج مطابقة",modifier=Modifier.padding(12.dp),color=MaterialTheme.colorScheme.onSurface.copy(alpha=.7f))
+        LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.padding(top=10.dp)) {
+            items(results) { hit -> Card(Modifier.fillMaxWidth().clickable{onOpen(hit.page)},colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(hit.text,color=MaterialTheme.colorScheme.onSurface,fontSize=19.sp)
+                    Text("${hit.surah} • الآية ${hit.ayah} • صفحة ${hit.page}",color=p.primary,fontSize=13.sp)
+                }
             } }
         }
     }
